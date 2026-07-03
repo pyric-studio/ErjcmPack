@@ -1,3 +1,5 @@
+// Made by EricDing618 & DeepSeek
+
 // ===== 全局配置 =====
 var ROW_HEIGHT = 23;                // 每行高度（像素，用于第二、三行）
 var WAIT_THRESHOLD = 120000;        // 列车到达WAIT_THRESHOLD毫秒前保持显示欢迎语
@@ -149,7 +151,7 @@ function render(ctx, state, pids) {
         }
         var welcomeLines = state.welcomeLines;
         if (welcomeLines && welcomeLines.length > 0) {
-            var lineSpacing = 20;
+            var lineSpacing = 16;
             var totalHeight = welcomeLines.length * lineSpacing;
             var startY = (screenHeight - totalHeight) / 2;
             for (var i = 0; i < welcomeLines.length; i++) {
@@ -159,7 +161,7 @@ function render(ctx, state, pids) {
                     //.bold()
                     .centerAlign()
                     .pos(screenWidth / 2, startY + i * lineSpacing)
-                    .scale(1.5)
+                    .scale(1.3)
                     .draw(ctx);
             }
         } else {
