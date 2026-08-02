@@ -1,12 +1,11 @@
 // Made by EricDing618 & DeepSeek
+// https://github.com/pyric-studio/ErjcmPack/
+// MIT LICENSE
 
 var CONFIG = {
     // ----- 颜色配置 -----
-    backgroundColor: 0x1a1a3e,      // 屏幕背景色（深蓝紫色，十六进制颜色值）
     primaryTextColor: 0xd0d0d0,     // 表头及普通文字颜色（浅灰色/白色）
     headerBgColor: 0x0d0d2b,        // 表头背景色（深色）
-    rowEvenColor: 0x1e1e4a,         // 偶数行背景色（深蓝紫色）
-    rowOddColor: 0x2a2a5a,          // 奇数行背景色（略亮，形成斑马纹）
     bottomLeftColor: 0x00ff66,      // 底部左侧标语颜色（亮绿色）
     bottomRightColor: 0xff4444,     // 底部右侧时间颜色（红色）
 
@@ -14,8 +13,12 @@ var CONFIG = {
     removeStationSuffix: true,      // true = 站名去掉“站”字（如“东昌北站”→“东昌北”）
 
     // ----- 状态保留时间（毫秒）-----
-    departedRetentionMs: 6000,      // 【停止检票】后保留时间（毫秒），6000ms = 6秒
+    departedRetentionMs: 6000,      // 【停止检票】发车后保留时间（毫秒），6000ms = 6秒
     terminatedRetentionMs: 10000,   // 【到达】后保留时间（毫秒），10000ms = 10秒
+
+    // ★★★ 检票状态触发提前量（毫秒） ★★★ 
+    checkingMsBeforeDeparture: 60000,   // 发车前多少毫秒开始显示“正在检票”（默认 1 分钟）
+    stopCheckingMsBeforeDeparture: 20000, // 发车前多少毫秒开始显示“停止检票”（默认 20 秒）
 
     // ----- 调试 -----
     DEBUG: false,                    // true = 启用调试输出（在游戏日志中打印列车信息）
@@ -44,14 +47,43 @@ var CONFIG = {
     bottomTextScale: 0.55,          // 底部文字缩放比例（0.55 = 55% 大小）
 
     // ----- 站名截断 -----
-    maxStationNameLength: 6,        // ★ 站名（去掉“站”后）超过此长度时显示“...”，例如“乌鲁木齐”长度4不截断，若超过6则截断
+    maxStationNameLength: 6,        // ★ 站名（去掉“站”后）超过此长度时显示“...”
 };
+
+// ---- 辅助函数：判断字符串是否全为数字（0-9） ----
+function isNumeric(str) {
+    if (str == null || str === '') return false;
+    for (var i = 0; i < str.length; i++) {
+        var ch = str.charAt(i);
+        if (ch < '0' || ch > '9') return false;
+    }
+    return true;
+}
+
+// ---- 辅助函数：按分号（半角或全角）分割字符串，返回数组 ----
+// 注意：虽然新版本不再使用分号解析第0、1行，但保留了此函数以备后用（如底部文字等）
+function splitBySemicolon(str) {
+    var result = [];
+    var current = '';
+    for (var i = 0; i < str.length; i++) {
+        var ch = str.charAt(i);
+        if (ch === ';' || ch === '；') {
+            result.push(current);
+            current = '';
+        } else {
+            current += ch;
+        }
+    }
+    if (current !== '' || result.length > 0) {
+        result.push(current);
+    }
+    return result;
+}
 
 // ---- 截断函数 ----
 function truncateName(name, maxLen) {
     if (!name || name === '') return name;
     if (name.length <= maxLen) return name;
-    // 保留至少 1 个字符 + "..."
     var keep = Math.max(1, maxLen - 3);
     return name.substring(0, keep) + '...';
 }
@@ -99,33 +131,45 @@ function render(ctx, state, pids) {
     var screenWidth = pids.width;
     var screenHeight = pids.height;
 
-    Text.create('background')
-        .text(' ')
-        .pos(0, 0)
-        .size(screenWidth, screenHeight)
-        .color(CONFIG.backgroundColor)
-        .stretchXY()
-        .draw(ctx);
-
     // ---- 动态控制 ----
     var hideRow0 = pids.isRowHidden(0);
     var showHeader = !hideRow0;
 
     var hideRow1 = pids.isRowHidden(1);
 
+    // hideRow2 现在用于控制右下角时间显示（不再影响显示行数）
     var hideRow2 = pids.isRowHidden(2);
+
+    // ============================================================
+    // ★★★ 第0、1行自定义消息解析（采用旧版本逻辑） ★★★
+    // ============================================================
+    // ----- 第0行：控制隐藏始发本站 -----
+    var customMsg0 = (pids.getCustomMessage(0) || '').toLowerCase();
+    var enableHideOrigin = (customMsg0.indexOf('true') !== -1);
+
+    // ----- 第1行：控制隐藏终到本站 -----
+    var customMsg1 = (pids.getCustomMessage(1) || '').toLowerCase();
+    var enableHideDest = (customMsg1.indexOf('true') !== -1);
+
+    // ----- 第2行：控制显示行数（保留新版本逻辑，受 hideRow2 影响） -----
     var customMsg2 = pids.getCustomMessage(2) || '';
     var fixedRows = CONFIG.fixedRows;
     if (!hideRow2) {
         var num = parseInt(customMsg2, 10);
-        if (!isNaN(num) && num > 0) fixedRows = num;
+        if (!isNaN(num) && num > 0) {
+            fixedRows = num;
+        }
     }
 
-    var customMsg0 = (pids.getCustomMessage(0) || '').toLowerCase();
-    var customMsg1 = (pids.getCustomMessage(1) || '').toLowerCase();
-    var enableHideOrigin = (customMsg0.indexOf('true') !== -1);
-    var enableHideDest   = (customMsg1.indexOf('true') !== -1);
+    // ★★★ 检票时间完全由 CONFIG 控制，不再从自定义消息读取 ★★★
+    var checkingMsBeforeDeparture = CONFIG.checkingMsBeforeDeparture;
+    var stopCheckingMsBeforeDeparture = CONFIG.stopCheckingMsBeforeDeparture;
 
+    // 第四行（底部文字）逻辑保持不变
+    var hideRow3 = pids.isRowHidden(3);
+    var customMsg3 = pids.getCustomMessage(3);
+
+    // ---- 车站名称 ----
     var stationObj = pids.station();
     var stationName = stationObj ? parseStationName(stationObj.getName()) : '';
 
@@ -175,6 +219,8 @@ function render(ctx, state, pids) {
             print('显示行数: ' + fixedRows);
             print('隐藏始发本站: ' + enableHideOrigin);
             print('隐藏终到本站: ' + enableHideDest);
+            print('检查时间(ms): ' + checkingMsBeforeDeparture);
+            print('停止检票时间(ms): ' + stopCheckingMsBeforeDeparture);
         }
     }
 
@@ -212,6 +258,7 @@ function render(ctx, state, pids) {
             var skip = false;
 
             if (isTerminating) {
+                // ---- 终到列车（不变） ----
                 var actualTime = departureTime;
                 if (typeof entry.arrivalTime === 'function') {
                     actualTime = entry.arrivalTime();
@@ -236,27 +283,37 @@ function render(ctx, state, pids) {
                     }
                 }
             } else {
+                // ---- 非终到列车（使用 CONFIG 中的检票时间） ----
                 var actualDep = departureTime;
                 if (isRealtime) actualDep = departureTime + deviationMs;
-                if (currentTime > actualDep) {
+                var remaining = actualDep - currentTime;
+
+                if (remaining > 0) {
+                    // 尚未发车
+                    if (isRealtime && deviationMs > 60000) {
+                        var delayMin = getDelayMinutes(deviationMs);
+                        status = '晚点' + delayMin + '分';
+                        statusColor = 0xFF0000;
+                    } else {
+                        // 根据剩余时间判定检票状态（使用 CONFIG 静态值）
+                        if (remaining <= stopCheckingMsBeforeDeparture) {
+                            status = '停止检票';
+                            statusColor = 0xFF0000;
+                        } else if (remaining <= checkingMsBeforeDeparture) {
+                            status = '正在检票';
+                            statusColor = 0x00ff44;
+                        } else {
+                            status = '正点';
+                            statusColor = 0xFFFF00;
+                        }
+                    }
+                } else {
+                    // 已发车，保留原逻辑（发车后显示“停止检票”并保留一段时间）
                     if (currentTime <= actualDep + CONFIG.departedRetentionMs) {
                         status = '停止检票';
                         statusColor = 0xFF0000;
                     } else {
                         skip = true;
-                    }
-                } else {
-                    var remaining = actualDep - currentTime;
-                    if (isRealtime && deviationMs > 60000) {
-                        var delayMin = getDelayMinutes(deviationMs);
-                        status = '晚点' + delayMin + '分';
-                        statusColor = 0xFF0000;
-                    } else if (remaining <= 60000) {
-                        status = '正在检票';
-                        statusColor = 0x00ff44;
-                    } else {
-                        status = '正点';
-                        statusColor = 0xFFFF00;
                     }
                 }
             }
@@ -267,9 +324,11 @@ function render(ctx, state, pids) {
             var dest = parseStationName(destination);
             var plat = parseStationName(platform);
 
+            // 应用隐藏始发/终到本站的过滤
             if (enableHideOrigin && origin === stationName) continue;
             if (enableHideDest && dest === stationName) continue;
 
+            // 特殊转换（保持与原逻辑兼容）
             if (enableHideOrigin && status === '正在检票') {
                 status = '到达';
                 statusColor = 0x00ff44;
@@ -441,21 +500,12 @@ function render(ctx, state, pids) {
     for (var idx = 0; idx < displayTrains.length; idx++) {
         var train = displayTrains[idx];
         var rowY = dataStartY + idx * rowHeight;
-        var bgColor = (idx % 2 === 0) ? CONFIG.rowEvenColor : CONFIG.rowOddColor;
-        Text.create('row_bg_' + idx)
-            .text(' ')
-            .pos(0, rowY - 1)
-            .size(screenWidth, rowHeight + 1)
-            .color(bgColor)
-            .stretchXY()
-            .draw(ctx);
 
         if (train.isEmpty) continue;
 
         var x = paddingLeft;
         var rowColor = hideRow1 ? CONFIG.primaryTextColor : train.statusColor;
 
-        // ★ 对站名应用截断（基于去掉“站”后的名称）
         var displayOrigin = truncateName(train.origin, CONFIG.maxStationNameLength);
         var displayDest   = truncateName(train.destination, CONFIG.maxStationNameLength);
 
@@ -486,9 +536,6 @@ function render(ctx, state, pids) {
     }
 
     // ---- 底部信息 ----
-    var hideRow3 = pids.isRowHidden(3);
-    var customMsg3 = pids.getCustomMessage(3);
-
     var bottomDisplayText = '';
     if (hideRow3) {
         bottomDisplayText = CONFIG.bottomText;
@@ -535,14 +582,17 @@ function render(ctx, state, pids) {
             .leftAlign()
             .draw(ctx);
 
-        var timeStr = getFormattedTime();
-        Text.create('bottom_right')
-            .text(timeStr)
-            .pos(tableRight, bottomTextY)
-            .color(CONFIG.bottomRightColor)
-            .scale(CONFIG.bottomTextScale)
-            .rightAlign()
-            .draw(ctx);
+        // ---- 右下角时间：由 hideRow2 控制是否显示 ----
+        if (!hideRow2) {
+            var timeStr = getFormattedTime();
+            Text.create('bottom_right')
+                .text(timeStr)
+                .pos(tableRight, bottomTextY)
+                .color(CONFIG.bottomRightColor)
+                .scale(CONFIG.bottomTextScale)
+                .rightAlign()
+                .draw(ctx);
+        }
     }
 }
 
